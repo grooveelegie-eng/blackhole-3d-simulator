@@ -660,6 +660,15 @@ body[data-view='split'] .pane-tag {
   grid-template-columns: repeat(3, 1fr);
 }
 
+.segmented-control.five-col {
+  grid-template-columns: repeat(5, 1fr);
+}
+
+.segmented-control.five-col .seg-btn {
+  font-size: 10.5px;
+  padding: 6px 2px;
+}
+
 .seg-btn {
   padding: 6px 4px;
   border: none;

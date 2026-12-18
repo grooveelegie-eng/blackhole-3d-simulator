@@ -355,26 +355,141 @@ export class RayVisualizer {
         }
       );
 
-      // Reference straight lines for prograde & retrograde
-      if (this.showStraightRef) {
-        for (const orig of [proOrigin, retroOrigin, polarOrigin]) {
-          const endRef = orig.clone().addScaledVector(basis.forward, emitterDist * 2.0);
-          const g = new THREE.BufferGeometry().setFromPoints([orig, endRef]);
-          const l = new THREE.Line(
-            g,
-            new THREE.LineDashedMaterial({
-              color: 0x64748b,
-              dashSize: 0.7,
-              gapSize: 0.6,
+        if (this.showStraightRef) {
+          for (const orig of [proOrigin, retroOrigin, polarOrigin]) {
+            const endRef = orig.clone().addScaledVector(basis.forward, emitterDist * 2.0);
+            const g = new THREE.BufferGeometry().setFromPoints([orig, endRef]);
+            const l = new THREE.Line(
+              g,
+              new THREE.LineDashedMaterial({
+                color: 0x64748b,
+                dashSize: 0.7,
+                gapSize: 0.6,
+                transparent: true,
+                opacity: 0.28
+              })
+            );
+            l.computeLineDistances();
+            this.auxGroup.add(l);
+          }
+        }
+      } else if (config.mode === 'sphere') {
+        this.emitterGizmo.visible = false;
+        const count = Math.max(16, Math.min(84, config.sphereCount ?? 48));
+        const sphereType = config.sphereType || 'shell'; // 'shell' (3D 球殼向心射入) | 'star' (點光源球狀發散)
+        const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+
+        if (sphereType === 'shell') {
+          // 3D Spherical Shell surrounding the black hole: rays launch inward from every direction!
+          const alphaRad = ((config.sphereAimAngle ?? 0) * Math.PI) / 180;
+          const cosA = Math.cos(alphaRad);
+          const sinA = Math.sin(alphaRad);
+
+          // Delicate outer wireframe sphere showing the 3D spherical emitter shell
+          const shellWire = new THREE.LineSegments(
+            new THREE.WireframeGeometry(new THREE.SphereGeometry(emitterDist, 18, 10)),
+            new THREE.LineBasicMaterial({
+              color: 0x38bdf8,
               transparent: true,
-              opacity: 0.28
+              opacity: 0.08,
+              depthWrite: false
             })
           );
-          l.computeLineDistances();
-          this.auxGroup.add(l);
+          this.auxGroup.add(shellWire);
+
+          const emitterDotPositions = new Float32Array(count * 3);
+          const yAxis = new THREE.Vector3(0, 1, 0);
+          const xAxis = new THREE.Vector3(1, 0, 0);
+
+          for (let i = 0; i < count; i++) {
+            const y = 1 - (2 * (i + 0.5)) / count;
+            const rho = Math.sqrt(Math.max(0, 1 - y * y));
+            const phi = goldenAngle * i;
+            const uVec = new THREE.Vector3(rho * Math.cos(phi), y, rho * Math.sin(phi));
+            const originVec = uVec.clone().multiplyScalar(emitterDist);
+
+            emitterDotPositions[i * 3] = originVec.x;
+            emitterDotPositions[i * 3 + 1] = originVec.y;
+            emitterDotPositions[i * 3 + 2] = originVec.z;
+
+            // Inward radial unit vector
+            const radialIn = uVec.clone().negate();
+
+            // Prograde azimuthal tangent around +Y spin axis (fallback near exact poles)
+            const tangent = new THREE.Vector3().crossVectors(yAxis, uVec);
+            if (tangent.lengthSq() < 1e-4) {
+              tangent.crossVectors(xAxis, uVec);
+            }
+            tangent.normalize();
+
+            // Combine radial infall + tangential grazing offset (impact parameter b = R0 * |sin(alpha)|)
+            const dirVec = radialIn.multiplyScalar(cosA).addScaledVector(tangent, sinA).normalize();
+
+            raySpecs.push({
+              origin: [originVec.x, originVec.y, originVec.z],
+              direction: [dirVec.x, dirVec.y, dirVec.z],
+              label: 'sphere-shell'
+            });
+          }
+
+          // Subtle glowing points on the spherical shell marking each emitter position
+          const dotsGeom = new THREE.BufferGeometry();
+          dotsGeom.setAttribute('position', new THREE.BufferAttribute(emitterDotPositions, 3));
+          const dotsMat = new THREE.PointsMaterial({
+            color: 0x7dd3fc,
+            size: 0.42,
+            transparent: true,
+            opacity: 0.55,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false
+          });
+          this.auxGroup.add(new THREE.Points(dotsGeom, dotsMat));
+        } else {
+          // Point Star Isotropic Spherical Burst placed next to the black hole!
+          const originVec = basis.center.clone();
+          const coneHalfRad = ((config.sphereStarCone ?? 48) * Math.PI) / 180;
+          const cosMax = Math.cos(coneHalfRad);
+
+          // Glowing star orb at emitter origin
+          const starCore = new THREE.Mesh(
+            new THREE.SphereGeometry(0.55, 20, 16),
+            new THREE.MeshBasicMaterial({ color: 0xfffbeb })
+          );
+          starCore.position.copy(originVec);
+          this.auxGroup.add(starCore);
+
+          const starHalo = new THREE.Mesh(
+            new THREE.SphereGeometry(1.15, 20, 16),
+            new THREE.MeshBasicMaterial({
+              color: 0x38bdf8,
+              transparent: true,
+              opacity: 0.32,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false
+            })
+          );
+          starHalo.position.copy(originVec);
+          this.auxGroup.add(starHalo);
+
+          for (let i = 0; i < count; i++) {
+            const zLocal = 1 - ((i + 0.5) / count) * (1 - cosMax);
+            const rLocal = Math.sqrt(Math.max(0, 1 - zLocal * zLocal));
+            const phi = goldenAngle * i;
+            const dirVec = basis.forward
+              .clone()
+              .multiplyScalar(zLocal)
+              .addScaledVector(basis.right, rLocal * Math.cos(phi))
+              .addScaledVector(basis.up, rLocal * Math.sin(phi))
+              .normalize();
+
+            raySpecs.push({
+              origin: [originVec.x, originVec.y, originVec.z],
+              direction: [dirVec.x, dirVec.y, dirVec.z],
+              label: 'sphere-star'
+            });
+          }
         }
       }
-    }
 
     // Trace all rays using exact 3D Kerr-Schild geodesic integrator
     const metrics = getBlackHoleMetrics(spin);

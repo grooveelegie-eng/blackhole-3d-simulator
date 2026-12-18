@@ -102,6 +102,38 @@ export const PRESETS = [
       progressiveTrail: false
     },
     camera: [18, 14, 24]
+  },
+  {
+    id: 'sphere-vortex',
+    name: '3D 球殼漩渦吸入',
+    tag: 'a*=0.96 · 四面八方射入',
+    config: {
+      mode: 'sphere',
+      sphereType: 'shell',
+      spin: 0.96,
+      sphereAimAngle: 0,
+      sphereCount: 56,
+      emitterDist: 20,
+      colorMode: 'gravity',
+      progressiveTrail: false
+    },
+    camera: [16, 15, 22]
+  },
+  {
+    id: 'sphere-cage',
+    name: '3D 球殼光子光籠',
+    tag: 'a*=0 · 球面擦過光子球',
+    config: {
+      mode: 'sphere',
+      sphereType: 'shell',
+      spin: 0,
+      sphereAimAngle: 15.2,
+      sphereCount: 52,
+      emitterDist: 20,
+      colorMode: 'fate',
+      progressiveTrail: false
+    },
+    camera: [16, 12, 23]
   }
 ];
 
@@ -227,6 +259,17 @@ const MODE_SLIDERS = {
   compare: [
     { key: 'compareImpact', label: '對稱瞄準距離 b', min: 2.6, max: 10.0, step: 0.05, unit: ' M' },
     { key: 'emitterDist', label: '光源距離 R₀', min: 12, max: 28, step: 0.5, unit: ' M' }
+  ],
+  sphere_shell: [
+    { key: 'sphereAimAngle', label: '向心切線偏角 α', min: -28, max: 28, step: 0.2, unit: '°' },
+    { key: 'sphereCount', label: '球面光線數量', min: 16, max: 84, step: 4, unit: ' 道' },
+    { key: 'emitterDist', label: '球殼半徑 R₀', min: 10, max: 28, step: 0.5, unit: ' M' }
+  ],
+  sphere_star: [
+    { key: 'sphereStarCone', label: '球狀發散半角', min: 15, max: 180, step: 5, unit: '°' },
+    { key: 'sphereCount', label: '光線數量', min: 16, max: 84, step: 4, unit: ' 道' },
+    { key: 'emitterElevation', label: '恆星立體仰角 θ', min: -75, max: 75, step: 1, unit: '°' },
+    { key: 'emitterDist', label: '恆星距離 R₀', min: 10, max: 26, step: 0.5, unit: ' M' }
   ]
 };
 
@@ -363,9 +406,34 @@ export class ControlPanel {
   }
 
   _renderModeSliders() {
-    const defs = MODE_SLIDERS[this.config.mode] || [];
     this.elModeParamsBody.innerHTML = '';
     this.modeSliderEls = {};
+
+    // In 3D Sphere mode, show sub-selector: 球殼四面射入 vs 恆星球狀發散
+    let sliderKey = this.config.mode;
+    if (this.config.mode === 'sphere') {
+      const sType = this.config.sphereType || 'shell';
+      sliderKey = sType === 'star' ? 'sphere_star' : 'sphere_shell';
+
+      const subCtrl = document.createElement('div');
+      subCtrl.className = 'segmented-control small';
+      subCtrl.innerHTML = `
+        <button class="seg-btn ${sType === 'shell' ? 'active' : ''}" data-stype="shell">球殼四面射入</button>
+        <button class="seg-btn ${sType === 'star' ? 'active' : ''}" data-stype="star">恆星球狀發散</button>
+      `;
+      subCtrl.querySelectorAll('.seg-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.config.sphereType = btn.dataset.stype;
+          this.activePresetId = null;
+          this._renderModeSliders();
+          this.syncUI();
+          this.cb.onConfigChange(this.config, { resetTime: true });
+        });
+      });
+      this.elModeParamsBody.appendChild(subCtrl);
+    }
+
+    const defs = MODE_SLIDERS[sliderKey] || [];
 
     for (const def of defs) {
       const val = this.config[def.key];
@@ -393,6 +461,11 @@ export class ControlPanel {
         const num = parseFloat(input.value);
         this.config[def.key] = num;
         valEl.textContent = this._formatVal(def, num);
+        // If emitterDist changes in sphere_shell mode, also refresh b readout on sphereAimAngle
+        if (def.key === 'emitterDist' && this.modeSliderEls.sphereAimAngle) {
+          const aimItem = this.modeSliderEls.sphereAimAngle;
+          aimItem.valEl.textContent = this._formatVal(aimItem.def, this.config.sphereAimAngle);
+        }
         this.activePresetId = null;
         this._updatePresetHighlight();
         this.cb.onConfigChange(this.config, { resetTime: false });
@@ -407,6 +480,14 @@ export class ControlPanel {
 
   _formatVal(def, val) {
     if (def.key === 'gridSize') return `${val}×${val} (${val * val}道)`;
+    if (def.key === 'sphereAimAngle') {
+      const bEq = (this.config.emitterDist || 20) * Math.abs(Math.sin((val * Math.PI) / 180));
+      const sign = val > 0 ? '+' : '';
+      return `${sign}${Number(val).toFixed(1)}° (b=${bEq.toFixed(1)}M)`;
+    }
+    if (def.key === 'sphereStarCone' && Number(val) >= 180) {
+      return `180° (全向 4π)`;
+    }
     if (def.step >= 1) return `${Math.round(val)}${def.unit}`;
     if (def.step >= 0.1) return `${Number(val).toFixed(1)}${def.unit}`;
     return `${Number(val).toFixed(2)}${def.unit}`;
