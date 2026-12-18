@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>3D 黑洞光線模擬器 — Schwarzschild &amp; Kerr Geodesics</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+TC:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body data-view="overlay">
+    <!-- Dual-viewport stage supporting 3D Rays / Observer Imaging / Synchronized Split -->
+    <main id="stage" class="stage">
+      <div id="rays-pane" class="viewport-pane">
+        <div id="canvas-container" class="viewport-canvas"></div>
+        <div class="pane-tag">3D 空間光線路徑</div>
+      </div>
+      <div id="split-divider" class="split-divider"></div>
+      <div id="observer-pane" class="viewport-pane">
+        <div id="observer-container" class="viewport-canvas"></div>
+        <div id="observer-pane-tag" class="pane-tag pane-tag-observer">同步黑洞真實成像 · 傾角 82°</div>
+      </div>
+    </main>
+
+    <!-- Top-left branding & live metric badge -->
+    <header class="top-header">
+      <div class="title-row">
+        <span class="pulse-dot"></span>
+        <h1>3D 黑洞光線模擬器</h1>
+        <span id="metric-badge" class="badge badge-schw">史瓦西 Schwarzschild</span>
+      </div>
+      <p id="header-subtitle" class="subtitle">廣義相對論 3D 零測地線即時數值積分（左鍵旋轉・滾輪縮放・右鍵平移）</p>
+    </header>
+
+    <!-- Top-center View Mode Switcher -->
+    <nav class="glass-panel view-switcher" aria-label="視圖模式">
+      <button class="view-tab active" data-view="overlay">3D 疊加融合</button>
+      <button class="view-tab" data-view="rays">3D 光線路徑</button>
+      <button class="view-tab" data-view="observer">黑洞真實成像</button>
+      <button class="view-tab" data-view="split">雙視角同步</button>
+    </nav>
+
+    <!-- Bottom-left live telemetry card -->
+    <aside id="telemetry-card" class="glass-panel telemetry-card">
+      <div class="card-header">
+        <span class="card-title">即時物理數據</span>
+        <span id="bh-radii-pill" class="mono-pill">rₛ=2.0M · rₚₕ=3.0M · bᶜ=5.2M</span>
+      </div>
+      <div id="telemetry-body" class="telemetry-grid"></div>
+      <div id="color-legend" class="legend-row">
+        <span class="legend-item"><i class="dot dot-escaped"></i>逃逸</span>
+        <span class="legend-item"><i class="dot dot-strong"></i>強偏折 / 繞行</span>
+        <span class="legend-item"><i class="dot dot-captured"></i>被視界吞噬</span>
+      </div>
+    </aside>
+
+    <!-- Bottom-center playback & camera toolbar -->
+    <div id="bottom-bar" class="glass-panel bottom-bar">
+      <div id="playback-group" class="playback-group">
+        <button id="btn-play" class="icon-btn primary-btn" title="播放 / 暫停 (Space)">⏸</button>
+        <button id="btn-replay" class="icon-btn" title="重新發射 (R)">↺</button>
+        <input id="time-scrub" type="range" min="0" max="60" step="0.1" value="0" class="scrub-slider" />
+        <span id="time-label" class="mono-time">t = 0.0M</span>
+        <button id="btn-speed" class="pill-btn" title="切換播放速度">1.0×</button>
+      </div>
+      <div id="bottom-divider" class="divider-v"></div>
+      <div id="rays-camera-group" class="camera-group">
+        <button class="cam-btn" data-cam="iso">3D 透視</button>
+        <button class="cam-btn" data-cam="top">俯視赤道</button>
+        <button class="cam-btn" data-cam="side">側視立體</button>
+        <button class="cam-btn" data-cam="front">正面視角</button>
+      </div>
+      <div id="observer-angle-group" class="camera-group hidden">
+        <button class="obs-angle-btn" data-inc="2">極軸 2°</button>
+        <button class="obs-angle-btn" data-inc="17">M87* 17°</button>
+        <button class="obs-angle-btn" data-inc="65">斜視 65°</button>
+        <button class="obs-angle-btn" data-inc="84">星際 84°</button>
+        <button class="obs-angle-btn" data-inc="89">赤道 89°</button>
+      </div>
+    </div>
+
+    <!-- Right floating control panel -->
+    <aside id="control-panel" class="glass-panel control-panel">
+      <div class="panel-top">
+        <span id="panel-heading" class="panel-heading">模擬參數控制</span>
+        <button id="btn-toggle-panel" class="collapse-btn" title="收合 / 展開面板">收合</button>
+      </div>
+
+      <div id="panel-scroll" class="panel-scroll">
+        <!-- Shared Black Hole Spin -->
+        <section class="ctrl-section">
+          <div class="section-label">
+            <span>黑洞自轉參數 (Kerr Spin a*)</span>
+            <span id="val-spin" class="mono-val">0.00</span>
+          </div>
+          <input id="ctrl-spin" type="range" min="0" max="0.99" step="0.01" value="0" />
+          <div class="slider-ticks">
+            <span>0.00 (史瓦西)</span>
+            <span>0.50</span>
+            <span>0.99 (極端自轉)</span>
+          </div>
+        </section>
+
+        <!-- === OBSERVER VIEW CONTROLS (shown in observer & split modes) === -->
+        <div id="observer-controls-block" class="controls-block hidden">
+          <section class="ctrl-section">
+            <div class="section-label">一鍵黑洞觀測情境</div>
+            <div id="obs-presets-grid" class="presets-grid"></div>
+          </section>
+
+          <section class="ctrl-section">
+            <div class="section-label">觀測者角度與距離</div>
+            <div class="sliders-stack">
+              <div class="slider-row">
+                <div class="slider-header">
+                  <span>觀測傾角 θ (0°極軸 → 90°赤道)</span>
+                  <span id="val-obs-inc" class="mono-val">82°</span>
+                </div>
+                <input id="ctrl-obs-inc" type="range" min="1" max="179" step="1" value="82" />
+              </div>
+              <div class="slider-row">
+                <div class="slider-header">
+                  <span>觀測方位角 φ</span>
+                  <span id="val-obs-az" class="mono-val">20°</span>
+                </div>
+                <input id="ctrl-obs-az" type="range" min="0" max="360" step="1" value="20" />
+              </div>
+              <div class="slider-row">
+                <div class="slider-header">
+                  <span>觀測距離 R</span>
+                  <span id="val-obs-dist" class="mono-val">22.0 M</span>
+                </div>
+                <input id="ctrl-obs-dist" type="range" min="10" max="42" step="0.5" value="22" />
+              </div>
+            </div>
+          </section>
+
+          <section class="ctrl-section">
+            <div class="section-label">
+              <span>黑洞成像畫質 / 效能</span>
+              <span id="fps-badge" class="mono-val">-- FPS</span>
+            </div>
+            <div class="segmented-control three-col" id="quality-tabs">
+              <button class="seg-btn" data-quality="fast">極速流暢</button>
+              <button class="seg-btn active" data-quality="balanced">均衡 (預設)</button>
+              <button class="seg-btn" data-quality="high">高畫質</button>
+            </div>
+          </section>
+
+          <section class="ctrl-section">
+            <div class="section-label">黑洞成像物理圖層</div>
+            <div class="toggles-grid">
+              <label class="toggle-item"><input type="checkbox" id="tog-obs-disk" checked /><span>吸積盤 (r_ISCO)</span></label>
+              <label class="toggle-item"><input type="checkbox" id="tog-obs-doppler" checked /><span>都卜勒紅藍移</span></label>
+              <label class="toggle-item"><input type="checkbox" id="tog-obs-skygrid" /><span>天球經緯網格</span></label>
+              <label class="toggle-item"><input type="checkbox" id="tog-obs-einstein" /><span>愛因斯坦環光源</span></label>
+              <label class="toggle-item"><input type="checkbox" id="tog-obs-shadowref" /><span>史瓦西陰影參考圓</span></label>
+              <label class="toggle-item" id="tog-obs-occlude-wrap"><input type="checkbox" id="tog-obs-occlude" checked /><span>黑洞後方遮蔽光線</span></label>
+            </div>
+            <button id="btn-align-einstein" class="secondary-action-btn hidden">對齊背景光源至黑洞正後方</button>
+          </section>
+        </div>
+
+        <!-- === 3D LIGHT RAY CONTROLS (shown in rays & split modes) === -->
+        <div id="rays-controls-block" class="controls-block">
+          <section class="ctrl-section">
+            <div class="section-label">一鍵光路徑經典情境</div>
+            <div id="presets-grid" class="presets-grid"></div>
+          </section>
+
+          <section class="ctrl-section">
+            <div class="section-label">打光模式</div>
+            <div class="segmented-control" id="mode-tabs">
+              <button class="seg-btn active" data-mode="single">單束雷射</button>
+              <button class="seg-btn" data-mode="ring">3D 圓環</button>
+              <button class="seg-btn" data-mode="grid">3D 光網</button>
+              <button class="seg-btn" data-mode="compare">順逆對比</button>
+            </div>
+          </section>
+
+          <section class="ctrl-section" id="mode-params-section">
+            <div class="section-label">光束幾何設定</div>
+            <div id="mode-params-body" class="sliders-stack"></div>
+          </section>
+
+          <section class="ctrl-section">
+            <div class="section-label">3D 場景圖層與著色</div>
+            <div class="segmented-control small" id="color-tabs">
+              <button class="seg-btn active" data-color="fate">依命運著色</button>
+              <button class="seg-btn" data-color="gravity">依重力井深度</button>
+            </div>
+            <div class="toggles-grid">
+              <label class="toggle-item"><input type="checkbox" id="tog-photonSphere" checked /><span>光子球 / 軌道</span></label>
+              <label class="toggle-item"><input type="checkbox" id="tog-ergosphere" checked /><span>能層 (自轉)</span></label>
+              <label class="toggle-item"><input type="checkbox" id="tog-grid" checked /><span>赤道參考網格</span></label>
+              <label class="toggle-item"><input type="checkbox" id="tog-funnel" checked /><span>3D 重力井漏斗</span></label>
+              <label class="toggle-item"><input type="checkbox" id="tog-straightRef" checked /><span>無重力直線參考</span></label>
+              <label class="toggle-item"><input type="checkbox" id="tog-progressive" /><span>漸進繪製軌跡</span></label>
+              <label class="toggle-item"><input type="checkbox" id="tog-accretion" /><span>吸積盤微光</span></label>
+            </div>
+          </section>
+        </div>
+      </div>
+    </aside>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
